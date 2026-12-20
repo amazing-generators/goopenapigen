@@ -89,9 +89,16 @@ func runGenerate(config ConfigObj) (*ResultObj, error) {
 	}
 
 	if selectionObj.Router {
-		if err = bridge.ValidateMappings(graphObj.Document, config.RequireXFunc); err != nil {
+		warningArr, err := bridge.ValidateMappings(bridge.ConfigObj{
+			Document:     graphObj.Document,
+			RequireXFunc: config.RequireXFunc,
+			PermType:     config.PermType,
+			RequireXPerm: config.RequireXPerm,
+		})
+		if err != nil {
 			return nil, err
 		}
+		resultObj.WarningArr = append(resultObj.WarningArr, warningArr...)
 	}
 
 	publicJSONArr, err := buildPublicJSONIfNeeded(config, selectionObj, graphObj, versionObj)
@@ -129,6 +136,8 @@ func runGenerate(config ConfigObj) (*ResultObj, error) {
 			PackageName:  packageName,
 			Document:     graphObj.Document,
 			RequireXFunc: config.RequireXFunc,
+			PermType:     config.PermType,
+			RequireXPerm: config.RequireXPerm,
 			Comments:     !config.DisableComments,
 		})
 		if err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // // // // // // // // // //
@@ -27,6 +28,7 @@ func (obj *GraphObj) PublicDocumentWithOptions(versionText string, optionsObj Pu
 	}
 
 	removeInternalExtensions(documentMap)
+	describePerms(documentMap)
 	if err = setInfoVersion(documentMap, versionText); err != nil {
 		return nil, err
 	}
@@ -75,6 +77,40 @@ func removeInternalExtensions(value any) {
 	case []any:
 		for _, innerValue := range castedValue {
 			removeInternalExtensions(innerValue)
+		}
+	}
+}
+
+// describePerms дописывает x-perm в description операции: просмотрщики (RapiDoc и др.)
+// показывают description, но не x-расширения. Сам x-perm остаётся в документе.
+func describePerms(documentMap map[string]any) {
+	pathsMap, _ := documentMap["paths"].(map[string]any)
+	for _, pathItemValue := range pathsMap {
+		pathItemMap, _ := pathItemValue.(map[string]any)
+		for _, operationValue := range pathItemMap {
+			operationMap, ok := operationValue.(map[string]any)
+			if !ok {
+				continue
+			}
+			permArr, ok := operationMap["x-perm"].([]any)
+			if !ok {
+				continue
+			}
+
+			permText := "**Permissions:** public."
+			if len(permArr) > 0 {
+				quotedArr := make([]string, 0, len(permArr))
+				for _, permValue := range permArr {
+					quotedArr = append(quotedArr, fmt.Sprintf("`%v`", permValue))
+				}
+				permText = "**Permissions** (at least one is required): " + strings.Join(quotedArr, ", ") + "."
+			}
+
+			descText, _ := operationMap["description"].(string)
+			if descText = strings.TrimRight(descText, " \t\n"); descText != "" {
+				permText = descText + "\n\n" + permText
+			}
+			operationMap["description"] = permText
 		}
 	}
 }

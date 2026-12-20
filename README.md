@@ -43,6 +43,7 @@ It is both a **CLI** (`cmd/goopenapigen`) and a **Go library** (the root package
 - [Generated code & runtime](#generated-code--runtime)
 - [Using the generated code](#using-the-generated-code)
 - [Naming rules](#naming-rules)
+- [Permissions (`x-perm`)](#permissions-x-perm)
 - [Version model & source hash](#version-model--source-hash)
 - [Commands & flags](#commands--flags)
 - [Safety guarantees](#safety-guarantees)
@@ -76,6 +77,8 @@ flowchart LR
 ---
 
 ## Install
+
+Building from source requires Go 1.27 or newer.
 
 `ogen` is required for the `generate` command (the `json`, `meta`, and `manifest` commands don't need it):
 
@@ -443,6 +446,41 @@ exposes `ErrorType` — an alias of the chosen struct, or a small local struct f
 
 ---
 
+## Permissions (`x-perm`)
+
+Access requirements live in the spec, next to the route. Enable with `-perm-type <GoType>`, where `<GoType>` is the
+Go type of a **string enum schema** in the ogen output (for `components/schemas/perm.yaml` it is `PermObj`).
+
+```yaml
+# components/schemas/perm.yaml
+type: string
+enum: [ dev.system, dev.all_system.read ]
+
+# paths/systems.yaml
+get:
+  operationId: SystemsGet
+  x-func: SystemsGet
+  x-perm: [ dev.system, dev.all_system.read ]   # at least one is required
+```
+
+- `x-perm: [a, b]` — the bridge asks `FuncInterface.Perms(ctx)` for the caller's permissions, returns
+  `ErrPermDenied` when the caller has **none** of them, and otherwise calls the x-func with an extra
+  `permArr []PermObj` — the subset of `x-perm` the caller **actually has**. Stricter rules (all of them, a specific
+  one, a per-object check) stay in the x-func.
+- `x-perm: []` — public operation: no check, no extra parameter, `Perms` is not called.
+- No `x-perm` — public by default. With `-require-x-perm`, a missing `x-perm` is a generation error for operations
+  with an `operationId`. If both fields are missing, the generator warns and continues.
+- Values are checked against the enum constants ogen generated: a typo is a generation error. Duplicates and
+  non-string items are errors too.
+- `ErrPermDenied` is generated whenever `-perm-type` is set; map it to `403` in your error handler.
+  `Perms` and the checks are generated only when at least one operation has a non-empty `x-perm`.
+- ogen generates only **referenced** schemas: reference the enum from some request or response (for example the
+  current user's permissions), otherwise the type is missing and generation fails with a hint.
+- The published JSON keeps `x-perm` and appends a `**Permissions** …` line to the operation `description`, so
+  RapiDoc/Swagger UI show the requirement.
+
+---
+
 ## Version model & source hash
 
 **Source hash.** SHA-256 over the *effective* source graph: the root file, root sidecars, files under `paths/` and
@@ -515,6 +553,8 @@ goopenapigen version <sub> [flags]   # bump the tool's own values.* manifest
 -comments                  carry route summary/description into FuncInterface doc comments (default true)
 -canonical-component-refs  keep component file refs as canonical #/components refs (default true)
 -require-x-func            require x-func for all operations and security schemes
+-perm-type TYPE            Go type of the permission enum in ogen output (e.g. PermObj); enables x-perm checks
+-require-x-perm            require x-perm on every operation ([] marks a public operation)
 -ogen-command FILE         explicit ogen binary
 -ogen-timeout DURATION     ogen execution timeout (default 2m)
 -force                     create missing output dir and remove stale generated files

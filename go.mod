@@ -1,6 +1,6 @@
 module github.com/amazing-generators/goopenapigen
 
-go 1.25.0
+go 1.27.0
 
 require (
 	golang.org/x/mod v0.37.0

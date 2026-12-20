@@ -7,6 +7,8 @@ type ConfigObj struct {
 	PackageName      string
 	Document         map[string]any
 	RequireXFunc     bool
+	PermType         string // Go-тип enum прав из вывода ogen; пусто — x-perm не используется
+	RequireXPerm     bool
 	Comments         bool
 	OpenAPIJSON      []byte
 	HasOpenAPIJSON   bool
@@ -38,6 +40,7 @@ type ParseResultObj struct {
 	SecurityMethodArr     []MethodObj
 	ImportMap             map[string]string
 	StructFieldMap        map[string]map[string]StructFieldObj
+	PermEnum              permEnumObj
 }
 
 type MappingObj struct {
@@ -58,8 +61,10 @@ type funcDocObj struct {
 }
 
 type RenderMethodObj struct {
-	MethodObj MethodObj
-	FuncName  string
-	UseCall   bool
-	NeedError bool
+	MethodObj       MethodObj
+	FuncName        string
+	UseCall         bool
+	NeedError       bool
+	PermConstArr    []string // константы enum из x-perm; пусто — без проверки прав
+	PermContextName string   // имя параметра context.Context для проверки прав
 }
