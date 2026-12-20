@@ -100,12 +100,13 @@ func Generate(configObj ConfigObj) ([]byte, error) {
 		return nil, fmt.Errorf("ogen output directory is empty")
 	}
 
-	parseObj, err := parseOgenInterfaces(configObj.OgenDir)
+	parseObj, err := parseOgenInterfaces(configObj.OgenDir, configObj.PermType)
 	if err != nil {
 		return nil, err
 	}
 
-	mappingObj, err := collectMappings(configObj.Document, configObj.RequireXFunc)
+	operationArr := listOperations(configObj.Document)
+	mappingObj, err := collectMappings(configObj.Document, operationArr, configObj.RequireXFunc)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +123,7 @@ func Generate(configObj ConfigObj) ([]byte, error) {
 		return nil, err
 	}
 
-	usesPermFlag, err := applyPerms(configObj, handlerMethodArr, securityMethodArr)
+	usesPermFlag, err := applyPerms(configObj, operationArr, parseObj.PermEnum, handlerMethodArr, securityMethodArr)
 	if err != nil {
 		return nil, err
 	}
@@ -186,12 +187,12 @@ func GenerateHTTPDefaults(configObj ConfigObj) ([]byte, error) {
 		return nil, fmt.Errorf("ogen output directory is empty")
 	}
 
-	parseObj, err := parseOgenInterfaces(configObj.OgenDir)
+	parseObj, err := parseOgenInterfaces(configObj.OgenDir, "")
 	if err != nil {
 		return nil, err
 	}
 
-	mappingObj, err := collectMappings(configObj.Document, configObj.RequireXFunc)
+	mappingObj, err := collectMappings(configObj.Document, listOperations(configObj.Document), configObj.RequireXFunc)
 	if err != nil {
 		return nil, err
 	}
@@ -680,35 +681,22 @@ func collectTypeQualifiers(typeText string, resultMap map[string]struct{}) {
 
 func buildMethodBody(receiverName string, renderObj RenderMethodObj) string {
 	methodObj := renderObj.MethodObj
+	if !renderObj.UseCall {
+		return buildStubBody(methodObj)
+	}
+
 	builderObj := strings.Builder{}
-
-	if renderObj.UseCall && renderObj.PermBody != "" {
-		return renderObj.PermBody
+	callArgsText := buildCallArgs(methodObj.ParamArr)
+	if renderObj.PermContextName != "" {
+		writePermCheck(&builderObj, receiverName, renderObj)
+		callArgsText += ", " + cPermParamName
 	}
-	if renderObj.UseCall {
-		callArgsText := buildCallArgs(methodObj.ParamArr)
-		if len(methodObj.ResultArr) > 0 {
-			builderObj.WriteString("\treturn ")
-			builderObj.WriteString(receiverName)
-			builderObj.WriteString(".FuncObj.")
-			builderObj.WriteString(renderObj.FuncName)
-			builderObj.WriteString("(")
-			builderObj.WriteString(callArgsText)
-			builderObj.WriteString(")\n")
-		} else {
-			builderObj.WriteString("\t")
-			builderObj.WriteString(receiverName)
-			builderObj.WriteString(".FuncObj.")
-			builderObj.WriteString(renderObj.FuncName)
-			builderObj.WriteString("(")
-			builderObj.WriteString(callArgsText)
-			builderObj.WriteString(")\n\treturn\n")
-		}
-
-		return builderObj.String()
+	if len(methodObj.ResultArr) > 0 {
+		fmt.Fprintf(&builderObj, "\treturn %s.FuncObj.%s(%s)\n", receiverName, renderObj.FuncName, callArgsText)
+	} else {
+		fmt.Fprintf(&builderObj, "\t%s.FuncObj.%s(%s)\n\treturn\n", receiverName, renderObj.FuncName, callArgsText)
 	}
-
-	return buildStubBody(methodObj)
+	return builderObj.String()
 }
 
 func buildStubBody(methodObj MethodObj) string {

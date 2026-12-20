@@ -20,6 +20,10 @@ type Handler interface {
 type SystemGetParams struct{}
 type SystemGetRes interface{ systemGetRes() }
 type HealthObj struct{}
+`
+
+const cPermOgenSchemaSource = `
+package api
 
 type PermObj string
 
@@ -51,6 +55,7 @@ func generatePermForTest(t *testing.T, documentMap map[string]any, requireFlag b
 	t.Helper()
 	ogenDir := t.TempDir()
 	writeBridgeTestFile(t, ogenDir, "oas_server_gen.go", cPermOgenSource)
+	writeBridgeTestFile(t, ogenDir, "oas_schemas_gen.go", cPermOgenSchemaSource)
 	dataArr, err := Generate(ConfigObj{
 		OgenDir:      ogenDir,
 		PackageName:  "api",
@@ -130,10 +135,31 @@ func TestGeneratePermRejectsHookCollision(t *testing.T) {
 }
 
 func TestValidatePermMappingsRequiresType(t *testing.T) {
-	if err := ValidatePermMappings(permDocumentForTest([]any{"dev.system"}, []any{}), "", false); err == nil {
+	if _, err := ValidateMappings(ConfigObj{Document: permDocumentForTest([]any{"dev.system"}, []any{})}); err == nil {
 		t.Fatal("x-perm without -perm-type must fail")
 	}
-	if err := ValidatePermMappings(permDocumentForTest([]any{}, nil), "", true); err == nil {
+	if _, err := ValidateMappings(ConfigObj{Document: permDocumentForTest([]any{}, nil), RequireXPerm: true}); err == nil {
 		t.Fatal("missing x-perm with require must fail")
+	}
+}
+
+func TestValidatePermMappingsWarnsWhenOperationIDAndXPermAreMissing(t *testing.T) {
+	documentMap := map[string]any{
+		"paths": map[string]any{
+			"/health": map[string]any{"get": map[string]any{}},
+		},
+	}
+
+	warningArr, err := ValidateMappings(ConfigObj{Document: documentMap, RequireXPerm: true})
+	if err != nil {
+		t.Fatalf("validate with -require-x-perm: %v", err)
+	}
+	if len(warningArr) != 1 || warningArr[0] != "GET /health: missing x-perm and operationId" {
+		t.Fatalf("unexpected warnings: %v", warningArr)
+	}
+
+	warningArr, err = ValidateMappings(ConfigObj{Document: documentMap})
+	if err != nil || len(warningArr) != 0 {
+		t.Fatalf("validate without -require-x-perm: warnings %v, error %v", warningArr, err)
 	}
 }

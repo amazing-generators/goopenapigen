@@ -42,7 +42,7 @@ func dropServiceMethods(methodArr []MethodObj) []MethodObj {
 
 // //
 
-func parseOgenInterfaces(ogenDir string) (*ParseResultObj, error) {
+func parseOgenInterfaces(ogenDir string, permTypeName string) (*ParseResultObj, error) {
 	filePathArr, err := listGoFiles(ogenDir)
 	if err != nil {
 		return nil, err
@@ -54,6 +54,9 @@ func parseOgenInterfaces(ogenDir string) (*ParseResultObj, error) {
 		ServerOptionName:      "ServerOption",
 		ImportMap:             make(map[string]string),
 		StructFieldMap:        make(map[string]map[string]StructFieldObj),
+	}
+	if permTypeName != "" {
+		resultObj.PermEnum.ConstMap = make(map[string]string)
 	}
 	for _, filePath := range filePathArr {
 		generatedFlag, err := write.HasGeneratedHeader(filePath)
@@ -71,6 +74,9 @@ func parseOgenInterfaces(ogenDir string) (*ParseResultObj, error) {
 
 		mergeImports(resultObj.ImportMap, parsedFile)
 		mergeStructFields(resultObj.StructFieldMap, parsedFile)
+		if permTypeName != "" {
+			resultObj.PermEnum.collect(parsedFile, permTypeName)
+		}
 		handlerName, handlerArr, securityName, securityArr, serverOptionName, err := parseInterfacesFromFile(parsedFile)
 		if err != nil {
 			return nil, fmt.Errorf("parse generated interfaces in %s: %w", filePath, err)

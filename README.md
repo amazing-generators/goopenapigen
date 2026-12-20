@@ -78,6 +78,8 @@ flowchart LR
 
 ## Install
 
+Building from source requires Go 1.27 or newer.
+
 `ogen` is required for the `generate` command (the `json`, `meta`, and `manifest` commands don't need it):
 
 ```bash
@@ -466,8 +468,8 @@ get:
   `permArr []PermObj` — the subset of `x-perm` the caller **actually has**. Stricter rules (all of them, a specific
   one, a per-object check) stay in the x-func.
 - `x-perm: []` — public operation: no check, no extra parameter, `Perms` is not called.
-- No `x-perm` — same as public; `-require-x-perm` turns it into a generation error, so a route can never silently
-  miss its access rule.
+- No `x-perm` — public by default. With `-require-x-perm`, a missing `x-perm` is a generation error for operations
+  with an `operationId`. If both fields are missing, the generator warns and continues.
 - Values are checked against the enum constants ogen generated: a typo is a generation error. Duplicates and
   non-string items are errors too.
 - `ErrPermDenied` is generated whenever `-perm-type` is set; map it to `403` in your error handler.

@@ -3,12 +3,9 @@ package bridge
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"strconv"
 	"strings"
-
-	"github.com/amazing-generators/goopenapigen/internal/write"
 )
 
 // // // // // // // // // //
@@ -19,46 +16,53 @@ const cPermHookName = "Perms"
 // cPermParamName — имя параметра x-func с правами, которые есть у пользователя из x-perm.
 const cPermParamName = "permArr"
 
+type permMappingsObj struct {
+	ValueMap   map[string][]string
+	WarningArr []string
+}
+
+type permEnumObj struct {
+	TypeFound   bool
+	InvalidType bool
+	ConstMap    map[string]string
+}
+
 // //
 
 // collectPermMappings читает x-perm операций: ключ — нормализованный operationId,
 // пустой массив — публичная операция, отсутствие ключа — x-perm не задан.
-func collectPermMappings(documentMap map[string]any, requireFlag bool) (map[string][]string, []string, error) {
-	resultMap := make(map[string][]string)
-	missingArr := make([]string, 0)
+func collectPermMappings(operationArr []operationObj, requireFlag bool) (permMappingsObj, error) {
+	resultObj := permMappingsObj{ValueMap: make(map[string][]string)}
+	var missingArr []string
 
-	pathsMap, _ := documentMap["paths"].(map[string]any)
-	for _, pathText := range sortedKeys(pathsMap) {
-		pathItemMap, _ := pathsMap[pathText].(map[string]any)
-		for _, methodText := range sortedKeys(pathItemMap) {
-			if _, isMethodFlag := httpMethodMap[strings.ToLower(methodText)]; !isMethodFlag {
-				continue
+	for _, operation := range operationArr {
+		displayText := operation.Method + " " + operation.Path
+		rawValue, existsFlag := operation.Document["x-perm"]
+		if operation.ID == "" {
+			if requireFlag && !existsFlag {
+				resultObj.WarningArr = append(resultObj.WarningArr, fmt.Sprintf("%s: missing x-perm and operationId", displayText))
 			}
-			operationMap, _ := pathItemMap[methodText].(map[string]any)
-			operationID, _ := operationMap["operationId"].(string)
-			operationID = strings.TrimSpace(operationID)
-			displayText := fmt.Sprintf("%s %s", strings.ToUpper(methodText), pathText)
-			if operationID == "" {
-				continue // отсутствие operationId уже сообщает проверка x-func
-			}
-
-			rawValue, existsFlag := operationMap["x-perm"]
-			if !existsFlag {
-				if requireFlag {
-					missingArr = append(missingArr, fmt.Sprintf("- %s operationId %s", displayText, operationID))
-				}
-				continue
-			}
-
-			valueArr, err := parsePermValue(rawValue)
-			if err != nil {
-				return nil, nil, fmt.Errorf("x-perm of %s operationId %s: %w", displayText, operationID, err)
-			}
-			resultMap[normalizeName(operationID)] = valueArr
+			continue
 		}
+
+		if !existsFlag {
+			if requireFlag {
+				missingArr = append(missingArr, fmt.Sprintf("- %s operationId %s", displayText, operation.ID))
+			}
+			continue
+		}
+
+		valueArr, err := parsePermValue(rawValue)
+		if err != nil {
+			return permMappingsObj{}, fmt.Errorf("x-perm of %s operationId %s: %w", displayText, operation.ID, err)
+		}
+		resultObj.ValueMap[normalizeName(operation.ID)] = valueArr
 	}
 
-	return resultMap, missingArr, nil
+	if len(missingArr) > 0 {
+		return permMappingsObj{}, fmt.Errorf("missing x-perm (use [] for public operations):\n%s", strings.Join(missingArr, "\n"))
+	}
+	return resultObj, nil
 }
 
 // parsePermValue принимает только массив уникальных непустых строк; [] — публичная операция.
@@ -86,83 +90,64 @@ func parsePermValue(rawValue any) ([]string, error) {
 	return resultArr, nil
 }
 
-// ValidatePermMappings проверяет x-perm до запуска ogen; значения сверяются с enum уже после него.
-func ValidatePermMappings(documentMap map[string]any, permTypeName string, requireFlag bool) error {
-	permMap, missingArr, err := collectPermMappings(documentMap, requireFlag)
+// validatePermMappings checks x-perm before its values can be checked against the ogen enum.
+func validatePermMappings(operationArr []operationObj, permTypeName string, requireFlag bool) ([]string, error) {
+	mappingObj, err := collectPermMappings(operationArr, requireFlag)
 	if err != nil {
-		return err
-	}
-	if len(missingArr) > 0 {
-		return fmt.Errorf("missing x-perm (use [] for public operations):\n%s", strings.Join(missingArr, "\n"))
+		return nil, err
 	}
 	if permTypeName == "" {
-		for _, valueArr := range permMap {
+		for _, valueArr := range mappingObj.ValueMap {
 			if len(valueArr) > 0 {
-				return fmt.Errorf("x-perm is used but -perm-type is not set")
+				return nil, fmt.Errorf("x-perm is used but -perm-type is not set")
 			}
 		}
 	}
 
-	return nil
+	return mappingObj.WarningArr, nil
 }
 
 // //
 
-// parsePermConsts находит в выводе ogen строковый enum прав: значение → имя константы.
-// Источник истины — сгенерированный тип, поэтому опечатка в x-perm ломает генерацию.
-func parsePermConsts(ogenDir string, typeName string) (map[string]string, error) {
-	filePathArr, err := listGoFiles(ogenDir)
-	if err != nil {
-		return nil, err
-	}
-
-	typeFoundFlag := false
-	constMap := make(map[string]string)
-	for _, filePath := range filePathArr {
-		generatedFlag, err := write.HasGeneratedHeader(filePath)
-		if err != nil {
-			return nil, err
-		}
-		if generatedFlag {
+// collect reads the permission enum and its constants from the same AST as the ogen interfaces.
+func (obj *permEnumObj) collect(parsedFile *ast.File, typeName string) {
+	for _, declObj := range parsedFile.Decls {
+		genDeclObj, ok := declObj.(*ast.GenDecl)
+		if !ok {
 			continue
 		}
-
-		parsedFile, err := parser.ParseFile(token.NewFileSet(), filePath, nil, 0)
-		if err != nil {
-			return nil, fmt.Errorf("parse generated Go file %s: %w", filePath, err)
-		}
-		for _, declObj := range parsedFile.Decls {
-			genDeclObj, ok := declObj.(*ast.GenDecl)
-			if !ok {
-				continue
-			}
-			switch genDeclObj.Tok {
-			case token.TYPE:
-				for _, specObj := range genDeclObj.Specs {
-					typeSpecObj := specObj.(*ast.TypeSpec)
-					if typeSpecObj.Name.Name != typeName {
-						continue
-					}
-					identObj, ok := typeSpecObj.Type.(*ast.Ident)
-					if !ok || identObj.Name != "string" {
-						return nil, fmt.Errorf("perm type %s must be a string enum", typeName)
-					}
-					typeFoundFlag = true
+		switch genDeclObj.Tok {
+		case token.TYPE:
+			for _, specObj := range genDeclObj.Specs {
+				typeSpecObj := specObj.(*ast.TypeSpec)
+				if typeSpecObj.Name.Name != typeName {
+					continue
 				}
-			case token.CONST:
-				collectPermConsts(genDeclObj, typeName, constMap)
+				obj.TypeFound = true
+				identObj, ok := typeSpecObj.Type.(*ast.Ident)
+				if !ok || identObj.Name != "string" {
+					obj.InvalidType = true
+				}
 			}
+		case token.CONST:
+			collectPermConsts(genDeclObj, typeName, obj.ConstMap)
 		}
 	}
+}
 
-	if !typeFoundFlag {
+// validate is called only if a mapped operation uses permissions.
+func (obj permEnumObj) validate(typeName string) error {
+	if obj.InvalidType {
+		return fmt.Errorf("perm type %s must be a string enum", typeName)
+	}
+	if !obj.TypeFound {
 		// ogen генерирует только схемы, на которые ссылаются операции
-		return nil, fmt.Errorf("perm type %s not found in ogen output: check -perm-type and reference the enum schema from a request or response (ogen skips unreferenced schemas)", typeName)
+		return fmt.Errorf("perm type %s not found in ogen output: check -perm-type and reference the enum schema from a request or response (ogen skips unreferenced schemas)", typeName)
 	}
-	if len(constMap) == 0 {
-		return nil, fmt.Errorf("perm type %s has no enum values", typeName)
+	if len(obj.ConstMap) == 0 {
+		return fmt.Errorf("perm type %s has no enum values", typeName)
 	}
-	return constMap, nil
+	return nil
 }
 
 func collectPermConsts(genDeclObj *ast.GenDecl, typeName string, constMap map[string]string) {
@@ -202,39 +187,41 @@ func resolvePermConsts(operationName string, valueArr []string, constMap map[str
 }
 
 // applyPerms заполняет права методов моста; возвращает true, если хоть одна операция их требует.
-func applyPerms(configObj ConfigObj, handlerMethodArr []RenderMethodObj, securityMethodArr []RenderMethodObj) (bool, error) {
+func applyPerms(configObj ConfigObj, operationArr []operationObj, enumObj permEnumObj, handlerMethodArr []RenderMethodObj, securityMethodArr []RenderMethodObj) (bool, error) {
 	if configObj.PermType == "" && !configObj.RequireXPerm {
 		return false, nil
 	}
-	permMap, missingArr, err := collectPermMappings(configObj.Document, configObj.RequireXPerm)
+	mappingObj, err := collectPermMappings(operationArr, configObj.RequireXPerm)
 	if err != nil {
 		return false, err
 	}
-	if len(missingArr) > 0 {
-		return false, fmt.Errorf("missing x-perm (use [] for public operations):\n%s", strings.Join(missingArr, "\n"))
-	}
 
-	var constMap map[string]string
 	usesPermFlag := false
 	for index := range handlerMethodArr {
 		renderObj := &handlerMethodArr[index]
-		valueArr := permMap[normalizeName(renderObj.MethodObj.Name)]
+		valueArr := mappingObj.ValueMap[normalizeName(renderObj.MethodObj.Name)]
 		if len(valueArr) == 0 || !renderObj.UseCall {
 			continue
 		}
 		if configObj.PermType == "" {
 			return false, fmt.Errorf("x-perm of %s is set but -perm-type is not", renderObj.MethodObj.Name)
 		}
-		if constMap == nil {
-			if constMap, err = parsePermConsts(configObj.OgenDir, configObj.PermType); err != nil {
+		if !usesPermFlag {
+			if err := enumObj.validate(configObj.PermType); err != nil {
 				return false, err
 			}
 		}
-		if renderObj.PermConstArr, err = resolvePermConsts(renderObj.MethodObj.Name, valueArr, constMap); err != nil {
+		if renderObj.PermConstArr, err = resolvePermConsts(renderObj.MethodObj.Name, valueArr, enumObj.ConstMap); err != nil {
 			return false, err
 		}
-		if renderObj.PermBody, err = buildPermCallBody("obj", *renderObj); err != nil {
-			return false, err
+		for _, paramObj := range renderObj.MethodObj.ParamArr {
+			if paramObj.Type == "context.Context" {
+				renderObj.PermContextName = paramObj.Name
+				break
+			}
+		}
+		if renderObj.PermContextName == "" {
+			return false, fmt.Errorf("x-perm of %s: handler method has no context.Context parameter", renderObj.MethodObj.Name)
 		}
 		usesPermFlag = true
 	}
@@ -308,22 +295,9 @@ func buildPermHookDeclaration(permTypeName string, commentsFlag bool) string {
 	return builderObj.String()
 }
 
-// buildPermCallBody — тело метода моста для операции с x-perm: проверка, затем вызов x-func с правами.
-func buildPermCallBody(receiverName string, renderObj RenderMethodObj) (string, error) {
+func writePermCheck(builderObj *strings.Builder, receiverName string, renderObj RenderMethodObj) {
 	methodObj := renderObj.MethodObj
-	contextName := ""
-	for _, paramObj := range methodObj.ParamArr {
-		if paramObj.Type == "context.Context" {
-			contextName = paramObj.Name
-			break
-		}
-	}
-	if contextName == "" {
-		return "", fmt.Errorf("x-perm of %s: handler method has no context.Context parameter", methodObj.Name)
-	}
-
-	builderObj := strings.Builder{}
-	fmt.Fprintf(&builderObj, "\t%s, err := grantedPerms(%s, %s.FuncObj, %s)\n", cPermParamName, contextName, receiverName, permVarName(methodObj.Name))
+	fmt.Fprintf(builderObj, "\t%s, err := grantedPerms(%s, %s.FuncObj, %s)\n", cPermParamName, renderObj.PermContextName, receiverName, permVarName(methodObj.Name))
 	builderObj.WriteString("\tif err != nil {\n")
 	returnArr := make([]string, 0, len(methodObj.ResultArr))
 	for index, resultObj := range methodObj.ResultArr {
@@ -332,15 +306,8 @@ func buildPermCallBody(receiverName string, renderObj RenderMethodObj) (string, 
 			continue
 		}
 		zeroName := fmt.Sprintf("zero%d", index)
-		fmt.Fprintf(&builderObj, "\t\tvar %s %s\n", zeroName, resultObj.Type)
+		fmt.Fprintf(builderObj, "\t\tvar %s %s\n", zeroName, resultObj.Type)
 		returnArr = append(returnArr, zeroName)
 	}
-	fmt.Fprintf(&builderObj, "\t\treturn %s\n\t}\n", strings.Join(returnArr, ", "))
-
-	callArgsText := buildCallArgs(methodObj.ParamArr)
-	if callArgsText != "" {
-		callArgsText += ", "
-	}
-	fmt.Fprintf(&builderObj, "\treturn %s.FuncObj.%s(%s%s)\n", receiverName, renderObj.FuncName, callArgsText, cPermParamName)
-	return builderObj.String(), nil
+	fmt.Fprintf(builderObj, "\t\treturn %s\n\t}\n", strings.Join(returnArr, ", "))
 }

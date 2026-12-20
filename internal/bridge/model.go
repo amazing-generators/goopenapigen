@@ -40,6 +40,7 @@ type ParseResultObj struct {
 	SecurityMethodArr     []MethodObj
 	ImportMap             map[string]string
 	StructFieldMap        map[string]map[string]StructFieldObj
+	PermEnum              permEnumObj
 }
 
 type MappingObj struct {
@@ -60,10 +61,10 @@ type funcDocObj struct {
 }
 
 type RenderMethodObj struct {
-	MethodObj    MethodObj
-	FuncName     string
-	UseCall      bool
-	NeedError    bool
-	PermConstArr []string // константы enum из x-perm; пусто — без проверки прав
-	PermBody     string   // тело метода моста с проверкой прав
+	MethodObj       MethodObj
+	FuncName        string
+	UseCall         bool
+	NeedError       bool
+	PermConstArr    []string // константы enum из x-perm; пусто — без проверки прав
+	PermContextName string   // имя параметра context.Context для проверки прав
 }
