@@ -16,6 +16,9 @@ var _ {{ .HandlerInterface }} = (*HandlerObj)(nil)
     var _ {{ .SecurityInterface }} = (*SecurityObj)(nil)
 {{- end }}
 
+{{ if .PermDecl -}}
+    {{ .PermDecl }}
+{{ end }}
 {{ if .HasFuncInterface -}}
     type FuncInterface interface {
     {{- range .FuncMethodArr }}

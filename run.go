@@ -92,6 +92,9 @@ func runGenerate(config ConfigObj) (*ResultObj, error) {
 		if err = bridge.ValidateMappings(graphObj.Document, config.RequireXFunc); err != nil {
 			return nil, err
 		}
+		if err = bridge.ValidatePermMappings(graphObj.Document, config.PermType, config.RequireXPerm); err != nil {
+			return nil, err
+		}
 	}
 
 	publicJSONArr, err := buildPublicJSONIfNeeded(config, selectionObj, graphObj, versionObj)
@@ -129,6 +132,8 @@ func runGenerate(config ConfigObj) (*ResultObj, error) {
 			PackageName:  packageName,
 			Document:     graphObj.Document,
 			RequireXFunc: config.RequireXFunc,
+			PermType:     config.PermType,
+			RequireXPerm: config.RequireXPerm,
 			Comments:     !config.DisableComments,
 		})
 		if err != nil {

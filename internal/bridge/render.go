@@ -38,6 +38,7 @@ type routerTemplateDataObj struct {
 	Header            string
 	PackageName       string
 	ImportArr         []string
+	PermDecl          string
 	HandlerInterface  string
 	SecurityInterface string
 	ServerOption      string
@@ -121,12 +122,29 @@ func Generate(configObj ConfigObj) ([]byte, error) {
 		return nil, err
 	}
 
-	funcMethodArr, err := buildFuncMethodArr(handlerMethodArr, securityMethodArr, mappingObj.FuncDocMap, configObj.Comments)
+	usesPermFlag, err := applyPerms(configObj, handlerMethodArr, securityMethodArr)
 	if err != nil {
 		return nil, err
 	}
 
-	sourceText, err := renderSource(configObj, parseObj, funcMethodArr, handlerMethodArr, securityMethodArr, handlerUsesCallFlag || securityUsesCallFlag, handlerNeedsErrorFlag || securityNeedsErrorFlag)
+	funcMethodArr, err := buildFuncMethodArr(handlerMethodArr, securityMethodArr, mappingObj.FuncDocMap, configObj.Comments, configObj.PermType)
+	if err != nil {
+		return nil, err
+	}
+	if usesPermFlag {
+		funcMethodArr = append(funcMethodArr, routerMethodTemplateDataObj{
+			Name:        cPermHookName,
+			Declaration: buildPermHookDeclaration(configObj.PermType, configObj.Comments),
+		})
+		sort.Slice(funcMethodArr, func(left, right int) bool { return funcMethodArr[left].Name < funcMethodArr[right].Name })
+	}
+
+	permDeclText := ""
+	if configObj.PermType != "" {
+		permDeclText = buildPermDeclText(configObj.PermType, handlerMethodArr, usesPermFlag)
+	}
+
+	sourceText, err := renderSource(configObj, parseObj, funcMethodArr, handlerMethodArr, securityMethodArr, handlerUsesCallFlag || securityUsesCallFlag, handlerNeedsErrorFlag || securityNeedsErrorFlag, permDeclText)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +207,7 @@ func GenerateHTTPDefaults(configObj ConfigObj) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = buildFuncMethodArr(handlerMethodArr, securityMethodArr, mappingObj.FuncDocMap, false); err != nil {
+	if _, err = buildFuncMethodArr(handlerMethodArr, securityMethodArr, mappingObj.FuncDocMap, false, ""); err != nil {
 		return nil, err
 	}
 
@@ -238,7 +256,7 @@ func buildRenderMethods(methodArr []MethodObj, funcMap map[string]string) ([]Ren
 	return resultArr, usesCallFlag, needsErrorFlag, nil
 }
 
-func buildFuncMethodArr(handlerMethodArr []RenderMethodObj, securityMethodArr []RenderMethodObj, docMap map[string]funcDocObj, commentsFlag bool) ([]routerMethodTemplateDataObj, error) {
+func buildFuncMethodArr(handlerMethodArr []RenderMethodObj, securityMethodArr []RenderMethodObj, docMap map[string]funcDocObj, commentsFlag bool, permTypeName string) ([]routerMethodTemplateDataObj, error) {
 	signatureMap := make(map[string]funcSignatureObj)
 	methodMap := make(map[string]routerMethodTemplateDataObj)
 	for _, renderObj := range append(handlerMethodArr, securityMethodArr...) {
@@ -248,6 +266,10 @@ func buildFuncMethodArr(handlerMethodArr []RenderMethodObj, securityMethodArr []
 
 		methodObj := renderObj.MethodObj
 		paramSignatureText := buildParamSignature(methodObj.ParamArr)
+		if len(renderObj.PermConstArr) > 0 {
+			// права входят в сигнатуру: x-func, общий для операций с x-perm и без, — коллизия
+			paramSignatureText += ", " + cPermParamName + " []" + permTypeName
+		}
 		resultSignatureText := buildResultSignature(methodObj.ResultArr)
 		currentObj := funcSignatureObj{
 			SourceName:      methodObj.Name,
@@ -503,11 +525,13 @@ func renderSource(
 	securityMethodArr []RenderMethodObj,
 	hasFuncInterfaceFlag bool,
 	needErrorsFlag bool,
+	permDeclText string,
 ) (string, error) {
 	dataObj := routerTemplateDataObj{
 		Header:            write.GeneratedHeader,
 		PackageName:       configObj.PackageName,
 		ImportArr:         buildImportArr(parseObj, handlerMethodArr, securityMethodArr, hasFuncInterfaceFlag, needErrorsFlag),
+		PermDecl:          permDeclText,
 		HandlerInterface:  parseObj.HandlerInterfaceName,
 		SecurityInterface: parseObj.SecurityInterfaceName,
 		ServerOption:      parseObj.ServerOptionName,
@@ -658,6 +682,9 @@ func buildMethodBody(receiverName string, renderObj RenderMethodObj) string {
 	methodObj := renderObj.MethodObj
 	builderObj := strings.Builder{}
 
+	if renderObj.UseCall && renderObj.PermBody != "" {
+		return renderObj.PermBody
+	}
 	if renderObj.UseCall {
 		callArgsText := buildCallArgs(methodObj.ParamArr)
 		if len(methodObj.ResultArr) > 0 {

@@ -50,7 +50,10 @@ type ConfigObj struct {
 	AutoBump       string
 	PreID          string
 
-	RequireXFunc                  bool
+	RequireXFunc bool
+	// PermType — Go-тип enum прав (имя схемы в выводе ogen), включает x-perm в мосте.
+	PermType                      string
+	RequireXPerm                  bool
 	DisableComments               bool
 	DisableCanonicalComponentRefs bool
 	DisableOgen                   bool
