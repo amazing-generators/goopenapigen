@@ -467,8 +467,9 @@ get:
   `ErrPermDenied` when the caller has **none** of them, and otherwise calls the x-func with an extra
   `permArr []PermObj` — the subset of `x-perm` the caller **actually has**. Stricter rules (all of them, a specific
   one, a per-object check) stay in the x-func.
-- `x-perm: []` — public operation: no check, no extra parameter, `Perms` is not called.
-- No `x-perm` — public by default. With `-require-x-perm`, a missing `x-perm` is a generation error for operations
+- With `x-perm: []`, the bridge skips the permission check, omits the extra parameter and never calls `Perms`.
+  OpenAPI `security` still determines whether the caller must authenticate.
+- Omitting `x-perm` also skips the permission check. With `-require-x-perm`, omission is an error for operations
   with an `operationId`. If both fields are missing, the generator warns and continues.
 - Values are checked against the enum constants ogen generated: a typo is a generation error. Duplicates and
   non-string items are errors too.
@@ -476,8 +477,10 @@ get:
   `Perms` and the checks are generated only when at least one operation has a non-empty `x-perm`.
 - ogen generates only **referenced** schemas: reference the enum from some request or response (for example the
   current user's permissions), otherwise the type is missing and generation fails with a hint.
-- The published JSON keeps `x-perm` and appends a `**Permissions** …` line to the operation `description`, so
-  RapiDoc/Swagger UI show the requirement.
+- The published JSON keeps `x-perm`. If the list is empty or absent, the generator leaves `description` unchanged.
+  Otherwise it appends a paragraph for RapiDoc and Swagger UI with the applicable permission names.
+  - **Required permission:** `dev.system`.
+  - **Required permissions (any of):** `dev.system`, `dev.all_system.read`.
 
 ---
 
@@ -554,7 +557,7 @@ goopenapigen version <sub> [flags]   # bump the tool's own values.* manifest
 -canonical-component-refs  keep component file refs as canonical #/components refs (default true)
 -require-x-func            require x-func for all operations and security schemes
 -perm-type TYPE            Go type of the permission enum in ogen output (e.g. PermObj); enables x-perm checks
--require-x-perm            require x-perm on every operation ([] marks a public operation)
+-require-x-perm            require x-perm on every operation ([] skips the permission check)
 -ogen-command FILE         explicit ogen binary
 -ogen-timeout DURATION     ogen execution timeout (default 2m)
 -force                     create missing output dir and remove stale generated files
