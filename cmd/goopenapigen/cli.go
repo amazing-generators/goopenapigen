@@ -82,7 +82,7 @@ func runGenerateCommand(argsArr []string) error {
 	flagSet.BoolVar(&metaGoFlag, "meta-go", true, "generate OpenAPI metadata Go file")
 	flagSet.BoolVar(&config.RequireXFunc, "require-x-func", false, "require x-func mappings for all operations and security schemes")
 	flagSet.StringVar(&config.PermType, "perm-type", "", "Go type of the permission enum schema in ogen output (e.g. PermObj); enables x-perm checks")
-	flagSet.BoolVar(&config.RequireXPerm, "require-x-perm", false, "require x-perm on every operation ([] marks a public operation)")
+	flagSet.BoolVar(&config.RequireXPerm, "require-x-perm", false, "require x-perm on every operation ([] skips the permission check)")
 	flagSet.BoolVar(&commentsFlag, "comments", true, "carry route summary/description into FuncInterface doc comments")
 	flagSet.BoolVar(&openAPIJSONGoFlag, "openapi-json-go", true, "generate compressed OpenAPI JSON Go file next to router bridge")
 	flagSet.BoolVar(&canonicalComponentRefsFlag, "canonical-component-refs", true, "keep component file references as canonical #/components refs")
