@@ -163,3 +163,53 @@ func TestValidatePermMappingsWarnsWhenOperationIDAndXPermAreMissing(t *testing.T
 		t.Fatalf("validate without -require-x-perm: warnings %v, error %v", warningArr, err)
 	}
 }
+
+func TestValidatePermMappingsRequiresOperationIDForPerms(t *testing.T) {
+	documentMap := map[string]any{
+		"paths": map[string]any{
+			"/health": map[string]any{"get": map[string]any{"x-perm": []any{"dev.system"}}},
+		},
+	}
+	if _, err := ValidateMappings(ConfigObj{Document: documentMap, PermType: "PermObj"}); err == nil || !strings.Contains(err.Error(), "GET /health requires operationId") {
+		t.Fatalf("x-perm without operationId must fail, got %v", err)
+	}
+
+	documentMap["paths"].(map[string]any)["/health"].(map[string]any)["get"].(map[string]any)["x-perm"] = []any{}
+	if warningArr, err := ValidateMappings(ConfigObj{Document: documentMap, RequireXPerm: true}); err != nil || len(warningArr) != 0 {
+		t.Fatalf("empty x-perm without operationId: warnings %v, error %v", warningArr, err)
+	}
+}
+
+func TestValidatePermMappingsWarnsWhenSecurityAllowsAnonymous(t *testing.T) {
+	cWarningText := "GET /systems/{id} operationId SystemGet: x-perm is set but security allows unauthenticated requests"
+	sessionArr := []any{map[string]any{"SessionAuth": []any{}}}
+	for _, caseObj := range []struct {
+		name           string
+		globalSecurity any
+		opSecurity     any
+		warnFlag       bool
+	}{
+		{name: "no security", warnFlag: true},
+		{name: "global security", globalSecurity: sessionArr},
+		{name: "operation security", opSecurity: sessionArr},
+		{name: "empty operation security", globalSecurity: sessionArr, opSecurity: []any{}, warnFlag: true},
+		{name: "optional security", opSecurity: append([]any{map[string]any{}}, sessionArr...), warnFlag: true},
+	} {
+		documentMap := permDocumentForTest([]any{"dev.system"}, []any{})
+		if caseObj.globalSecurity != nil {
+			documentMap["security"] = caseObj.globalSecurity
+		}
+		if caseObj.opSecurity != nil {
+			documentMap["paths"].(map[string]any)["/systems/{id}"].(map[string]any)["get"].(map[string]any)["security"] = caseObj.opSecurity
+		}
+
+		warningArr, err := ValidateMappings(ConfigObj{Document: documentMap, PermType: "PermObj"})
+		if err != nil {
+			t.Fatalf("%s: validate: %v", caseObj.name, err)
+		}
+		gotFlag := len(warningArr) == 1 && warningArr[0] == cWarningText
+		if gotFlag != caseObj.warnFlag || (!caseObj.warnFlag && len(warningArr) != 0) {
+			t.Fatalf("%s: unexpected warnings %v", caseObj.name, warningArr)
+		}
+	}
+}

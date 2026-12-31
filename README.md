@@ -471,6 +471,10 @@ get:
   OpenAPI `security` still determines whether the caller must authenticate.
 - Omitting `x-perm` also skips the permission check. With `-require-x-perm`, omission is an error for operations
   with an `operationId`. If both fields are missing, the generator warns and continues.
+- A non-empty `x-perm` requires an `operationId`: the bridge binds the check to the method by it, so without one
+  generation fails instead of silently skipping the check.
+- If an operation has a non-empty `x-perm` but its effective `security` (its own or the global one) is missing,
+  empty, or contains an empty requirement `{}`, the generator warns: `Perms` would see unauthenticated requests.
 - Values are checked against the enum constants ogen generated: a typo is a generation error. Duplicates and
   non-string items are errors too.
 - `ErrPermDenied` is generated whenever `-perm-type` is set; map it to `403` in your error handler.

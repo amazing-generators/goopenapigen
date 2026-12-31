@@ -25,12 +25,15 @@ type operationObj struct {
 	Path     string
 	ID       string
 	Document map[string]any
+	// Security — действующий security операции: свой или глобальный, nil если не задан нигде.
+	Security any
 }
 
 // //
 
 func listOperations(documentMap map[string]any) []operationObj {
 	var operationArr []operationObj
+	globalSecurity := documentMap["security"]
 	pathsMap, _ := documentMap["paths"].(map[string]any)
 	for _, pathText := range sortedKeys(pathsMap) {
 		pathItemMap, _ := pathsMap[pathText].(map[string]any)
@@ -40,11 +43,16 @@ func listOperations(documentMap map[string]any) []operationObj {
 			}
 			operationMap, _ := pathItemMap[methodText].(map[string]any)
 			operationID, _ := operationMap["operationId"].(string)
+			securityValue, existsFlag := operationMap["security"]
+			if !existsFlag {
+				securityValue = globalSecurity
+			}
 			operationArr = append(operationArr, operationObj{
 				Method:   strings.ToUpper(methodText),
 				Path:     pathText,
 				ID:       strings.TrimSpace(operationID),
 				Document: operationMap,
+				Security: securityValue,
 			})
 		}
 	}

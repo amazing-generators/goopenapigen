@@ -29,47 +29,26 @@ type permEnumObj struct {
 
 // //
 
-// collectPermMappings читает x-perm операций: ключ — нормализованный operationId,
-// пустой массив — публичная операция, отсутствие ключа — x-perm не задан.
-func collectPermMappings(operationArr []operationObj, requireFlag bool) (permMappingsObj, error) {
-	resultObj := permMappingsObj{ValueMap: make(map[string][]string)}
-	var missingArr []string
-
-	for _, operation := range operationArr {
-		displayText := operation.Method + " " + operation.Path
-		rawValue, existsFlag := operation.Document["x-perm"]
-		if operation.ID == "" {
-			if requireFlag && !existsFlag {
-				resultObj.WarningArr = append(resultObj.WarningArr, fmt.Sprintf("%s: missing x-perm and operationId", displayText))
-			}
-			continue
-		}
-
-		if !existsFlag {
-			if requireFlag {
-				missingArr = append(missingArr, fmt.Sprintf("- %s operationId %s", displayText, operation.ID))
-			}
-			continue
-		}
-
-		valueArr, err := parsePermValue(rawValue)
-		if err != nil {
-			return permMappingsObj{}, fmt.Errorf("x-perm of %s operationId %s: %w", displayText, operation.ID, err)
-		}
-		resultObj.ValueMap[normalizeName(operation.ID)] = valueArr
+// allowsAnonymous сообщает, пропускает ли security запрос без аутентификации:
+// security не задан, пуст или содержит пустое требование {}.
+func allowsAnonymous(securityValue any) bool {
+	securityArr, ok := securityValue.([]any)
+	if !ok || len(securityArr) == 0 {
+		return true
 	}
-
-	if len(missingArr) > 0 {
-		return permMappingsObj{}, fmt.Errorf("missing x-perm (use [] for public operations):\n%s", strings.Join(missingArr, "\n"))
+	for _, requirementValue := range securityArr {
+		if requirementMap, ok := requirementValue.(map[string]any); ok && len(requirementMap) == 0 {
+			return true
+		}
 	}
-	return resultObj, nil
+	return false
 }
 
-// parsePermValue принимает только массив уникальных непустых строк; [] — публичная операция.
+// parsePermValue принимает только массив уникальных непустых строк; [] отключает проверку прав.
 func parsePermValue(rawValue any) ([]string, error) {
 	rawArr, ok := rawValue.([]any)
 	if !ok {
-		return nil, fmt.Errorf("must be an array of strings, [] for a public operation")
+		return nil, fmt.Errorf("must be an array of strings, [] to skip the permission check")
 	}
 
 	seenMap := make(map[string]struct{}, len(rawArr))
@@ -88,6 +67,53 @@ func parsePermValue(rawValue any) ([]string, error) {
 	}
 
 	return resultArr, nil
+}
+
+// collectPermMappings читает x-perm операций: ключ — нормализованный operationId,
+// пустой массив — проверки прав нет, отсутствие ключа — x-perm не задан.
+// Мост связывает права с методом по operationId, поэтому без него непустой x-perm
+// молча не проверялся бы — это ошибка.
+func collectPermMappings(operationArr []operationObj, requireFlag bool) (permMappingsObj, error) {
+	resultObj := permMappingsObj{ValueMap: make(map[string][]string)}
+	var missingArr []string
+
+	for _, operation := range operationArr {
+		displayText := operation.Method + " " + operation.Path
+		rawValue, existsFlag := operation.Document["x-perm"]
+		if !existsFlag {
+			if operation.ID == "" {
+				if requireFlag {
+					resultObj.WarningArr = append(resultObj.WarningArr, fmt.Sprintf("%s: missing x-perm and operationId", displayText))
+				}
+			} else if requireFlag {
+				missingArr = append(missingArr, fmt.Sprintf("- %s operationId %s", displayText, operation.ID))
+			}
+			continue
+		}
+
+		valueArr, err := parsePermValue(rawValue)
+		if err != nil {
+			if operation.ID == "" {
+				return permMappingsObj{}, fmt.Errorf("x-perm of %s: %w", displayText, err)
+			}
+			return permMappingsObj{}, fmt.Errorf("x-perm of %s operationId %s: %w", displayText, operation.ID, err)
+		}
+		if operation.ID == "" {
+			if len(valueArr) > 0 {
+				return permMappingsObj{}, fmt.Errorf("x-perm of %s requires operationId: without it the permission check cannot be generated", displayText)
+			}
+			continue
+		}
+		if len(valueArr) > 0 && allowsAnonymous(operation.Security) {
+			resultObj.WarningArr = append(resultObj.WarningArr, fmt.Sprintf("%s operationId %s: x-perm is set but security allows unauthenticated requests", displayText, operation.ID))
+		}
+		resultObj.ValueMap[normalizeName(operation.ID)] = valueArr
+	}
+
+	if len(missingArr) > 0 {
+		return permMappingsObj{}, fmt.Errorf("missing x-perm (use [] to skip the permission check):\n%s", strings.Join(missingArr, "\n"))
+	}
+	return resultObj, nil
 }
 
 // validatePermMappings checks x-perm before its values can be checked against the ogen enum.
