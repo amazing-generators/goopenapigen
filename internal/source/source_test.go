@@ -679,20 +679,32 @@ func TestDescribePermsAppendsToDescription(t *testing.T) {
 	documentMap := map[string]any{
 		"paths": map[string]any{
 			"/a": map[string]any{
-				"get":        map[string]any{"description": "Read A.\n", "x-perm": []any{"dev.system", "dev.all_system.read"}},
-				"post":       map[string]any{"x-perm": []any{}},
-				"put":        map[string]any{"description": "No perms."},
+				"get":   map[string]any{"description": "Read A.\n", "x-perm": []any{"dev.system", "dev.all_system.read"}},
+				"post":  map[string]any{"x-perm": []any{}, "security": []any{}},
+				"put":   map[string]any{"description": "No perms."},
+				"patch": map[string]any{"x-perm": []any{"user.read"}},
+				"delete": map[string]any{
+					"description": "Delete A.\n",
+					"x-perm":      []any{},
+					"security":    []any{map[string]any{"SessionAuth": []any{}}},
+				},
 				"parameters": []any{},
 			},
 		},
 	}
 	describePerms(documentMap)
 	pathMap := documentMap["paths"].(map[string]any)["/a"].(map[string]any)
-	if got := pathMap["get"].(map[string]any)["description"]; got != "Read A.\n\n**Permissions** (at least one is required): `dev.system`, `dev.all_system.read`." {
+	if got := pathMap["get"].(map[string]any)["description"]; got != "Read A.\n\n**Required permissions (any of):** `dev.system`, `dev.all_system.read`." {
 		t.Fatalf("unexpected get description: %q", got)
 	}
-	if got := pathMap["post"].(map[string]any)["description"]; got != "**Permissions:** public." {
-		t.Fatalf("unexpected post description: %q", got)
+	if got, exists := pathMap["post"].(map[string]any)["description"]; exists {
+		t.Fatalf("unexpected post description: %v", got)
+	}
+	if got := pathMap["patch"].(map[string]any)["description"]; got != "**Required permission:** `user.read`." {
+		t.Fatalf("unexpected patch description: %q", got)
+	}
+	if got := pathMap["delete"].(map[string]any)["description"]; got != "Delete A.\n" {
+		t.Fatalf("unexpected delete description: %q", got)
 	}
 	if got := pathMap["put"].(map[string]any)["description"]; got != "No perms." {
 		t.Fatalf("unexpected put description: %q", got)

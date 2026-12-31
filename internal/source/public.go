@@ -81,8 +81,8 @@ func removeInternalExtensions(value any) {
 	}
 }
 
-// describePerms дописывает x-perm в description операции: просмотрщики (RapiDoc и др.)
-// показывают description, но не x-расширения. Сам x-perm остаётся в документе.
+// describePerms добавляет права в описание для просмотрщиков, которые не показывают x-perm.
+// Пустой список прав ничего не говорит о требованиях аутентификации в security.
 func describePerms(documentMap map[string]any) {
 	pathsMap, _ := documentMap["paths"].(map[string]any)
 	for _, pathItemValue := range pathsMap {
@@ -93,18 +93,19 @@ func describePerms(documentMap map[string]any) {
 				continue
 			}
 			permArr, ok := operationMap["x-perm"].([]any)
-			if !ok {
+			if !ok || len(permArr) == 0 {
 				continue
 			}
 
-			permText := "**Permissions:** public."
-			if len(permArr) > 0 {
-				quotedArr := make([]string, 0, len(permArr))
-				for _, permValue := range permArr {
-					quotedArr = append(quotedArr, fmt.Sprintf("`%v`", permValue))
-				}
-				permText = "**Permissions** (at least one is required): " + strings.Join(quotedArr, ", ") + "."
+			labelText := "**Required permission:** "
+			if len(permArr) > 1 {
+				labelText = "**Required permissions (any of):** "
 			}
+			quotedArr := make([]string, 0, len(permArr))
+			for _, permValue := range permArr {
+				quotedArr = append(quotedArr, fmt.Sprintf("`%v`", permValue))
+			}
+			permText := labelText + strings.Join(quotedArr, ", ") + "."
 
 			descText, _ := operationMap["description"].(string)
 			if descText = strings.TrimRight(descText, " \t\n"); descText != "" {
